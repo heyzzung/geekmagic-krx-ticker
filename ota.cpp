@@ -13,6 +13,10 @@
 static const uint32_t STABLE_MS = 10000;
 static const uint8_t MAX_SHORT_BOOTS = 3;
 static const uint32_t WIFI_TIMEOUT_MS = 20000;
+// AP 모드에서 저장된 Wi-Fi 로 다시 붙어 보는 주기와 한 번에 기다리는 시간.
+// 시도 중에는 기기가 채널을 옮겨 다녀 AP 접속이 끊길 수 있으므로, AP 에 붙은 기기가 없을 때만 시도한다.
+static const uint32_t RETRY_INTERVAL_MS = 60000;
+static const uint32_t RETRY_TRY_MS = 15000;
 static const uint32_t BOOT_MAGIC = 0x5354434B;  // "STCK"
 
 struct BootRecord {
@@ -32,6 +36,9 @@ static bool stableMarked = false;
 static const char* fwVersion = "";
 static bool recovery = false;
 static BootRecord boot = {};
+static String retrySsid, retryPass;  // AP 모드에서 재연결할 Wi-Fi (복구 모드·Wi-Fi 정보 없음이면 비어 있음)
+static bool retrying = false;
+static uint32_t retryAt = 0;  // 마지막 시도가 끝난(또는 시작한) 시각
 
 static void saveShortBoots(uint8_t n) {
   boot.magic = BOOT_MAGIC;
@@ -126,7 +133,11 @@ void otaBegin(const char* version, const String& ssid, const String& pass, const
   }
   // Wi-Fi 정보가 없으면(첫 부팅·설정 초기화·복구 모드) 기다리지 않고 바로 설정 모드
   if (WiFi.status() != WL_CONNECTED) {
+    WiFi.disconnect();  // 실패한 연결 시도를 멈춰 AP 채널을 고정한다
     startAp();
+    retrySsid = ssid;
+    retryPass = pass;
+    retryAt = millis();
   }
 
   MDNS.begin("geekstock");
@@ -141,9 +152,33 @@ void otaSetAdminPassword(const String& adminPass) {
   updater.updateCredentials(ADMIN_USER, adminPass);
 }
 
+// AP 모드에서 저장된 Wi-Fi(핫스팟·공유 등)가 다시 켜졌는지 주기적으로 확인한다.
+// 붙으면 재시작해서 정상 부팅(시세 화면)으로 넘어간다.
+static void retryStation() {
+  if (!apMode || retrySsid.isEmpty()) return;
+  uint32_t now = millis();
+  if (!retrying) {
+    if (now - retryAt < RETRY_INTERVAL_MS || WiFi.softAPgetStationNum() > 0) return;
+    WiFi.begin(retrySsid, retryPass);
+    retrying = true;
+    retryAt = now;
+    return;
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    ESP.restart();
+  }
+  // 시간이 다 됐거나 그 사이 누가 AP 에 접속하면 멈춘다 (설정 페이지 사용을 방해하지 않게)
+  if (now - retryAt >= RETRY_TRY_MS || WiFi.softAPgetStationNum() > 0) {
+    WiFi.disconnect();
+    retrying = false;
+    retryAt = now;
+  }
+}
+
 void otaHandle() {
   if (apMode) {
     dns.processNextRequest();
+    retryStation();
   }
   server.handleClient();
   MDNS.update();

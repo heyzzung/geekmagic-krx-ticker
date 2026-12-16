@@ -14,7 +14,7 @@
 #include "quote.h"
 #include "textkr.h"
 
-#define FW_VERSION "0.8.0"
+#define FW_VERSION "0.8.1"
 
 // SmallTV Ultra 핀 (실기기 확인 완료, 화면 방향은 rotation 2)
 #define TFT_DC 0
@@ -388,11 +388,14 @@ void setup() {
   if (otaIsApMode()) {
     // Wi-Fi 정보가 없거나 연결 실패 → 기기가 만든 Wi-Fi 에 접속해 설정하도록 안내
     apNotice = true;
-    String lines[] = {config.wifiSsid.isEmpty() ? F("Wi-Fi 설정 필요") : F("Wi-Fi 연결 실패"),
+    // 저장된 Wi-Fi 가 있으면 ota 가 1분마다 다시 붙어 보고, 붙으면 재시작한다
+    bool failed = !config.wifiSsid.isEmpty();
+    String lines[] = {failed ? F("Wi-Fi 연결 실패") : F("Wi-Fi 설정 필요"),
                       F("Wi-Fi: " AP_SSID),
                       F("비밀번호 없음"),
-                      F("접속 후 아래 주소에서 설정"), String(F("http://")) + otaAddress()};
-    drawNotice(ST77XX_YELLOW, lines, 5);
+                      F("아래 주소에서 설정"), String(F("http://")) + otaAddress(),
+                      F("자동 재연결 시도 중")};
+    drawNotice(ST77XX_YELLOW, lines, failed ? 6 : 5);
     return;
   }
   drawQuote();
